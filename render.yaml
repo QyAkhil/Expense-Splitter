@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: hostelsplit-api
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.3
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false   # paste your Supabase Postgres connection string in the Render dashboard
+      - key: FRONTEND_ORIGIN
+        sync: false   # paste your Vercel URL, e.g. https://hostelsplit.vercel.app (no trailing slash)
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM_EMAIL
+        sync: false   # verified sender, e.g. HostelSplit <no-reply@your-domain.com>

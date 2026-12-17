@@ -8,7 +8,7 @@ A full-stack web app for splitting shared expenses in IIT-R hostel life: a clean
 - **Frontend:** React (JavaScript), Vite, Tailwind CSS
 - **Backend:** Python, FastAPI, SQLAlchemy
 - **Database:** SQLite for local development, PostgreSQL (Supabase) for deployment
-- **Auth:** email + password (PBKDF2 hashing) with JWT sessions
+- **Auth:** email verification with Resend, email + password (PBKDF2 hashing), and 30-day JWT sessions
 - **Testing:** pytest (API integration tests and debt-simplifier unit tests)
 - **Deployment:** Render (backend), Vercel (frontend), Supabase (database)
 
@@ -35,6 +35,8 @@ I picked FastAPI over Node/Express because I'm already comfortable with Python, 
 
 ## Features
 - **Accounts & Groups:** Create groups (`Room`, `Mess / Canteen`, `Trip`, `Club / Fest`) and share a 6-character invite code.
+- **Verified accounts:** Only `@iitr.ac.in` addresses (including department subdomains) can register, and new accounts must verify mailbox access with a one-time code before signing in. Codes expire after 10 minutes, allow five attempts, and can be resent once per minute.
+- **Forgot password:** Request a one-time reset code by email, set a new password, and invalidate sessions created with the old password.
 - **1-on-1 Friend Ledgers:** Add a registered friend by email, or add someone who hasn't signed up as a guest by name only. Guests can claim their profile and past bills later.
 - **Guest Roommates:** Add a roommate to a group before they sign up; they can claim the profile and past splits when they join.
 - **Split Modes:** Equal (with per-member checkboxes), Exact amounts, Percentage, Shares/ratios, and an itemized receipt helper that assigns items to specific people.
