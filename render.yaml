@@ -15,7 +15,7 @@ services:
         sync: false   # paste your Supabase Postgres connection string in the Render dashboard
       - key: FRONTEND_ORIGIN
         sync: false   # paste your Vercel URL, e.g. https://hostelsplit.vercel.app (no trailing slash)
-      - key: RESEND_API_KEY
+      - key: GMAIL_ADDRESS
         sync: false
-      - key: RESEND_FROM_EMAIL
-        sync: false   # verified sender, e.g. HostelSplit <no-reply@your-domain.com>
+      - key: GMAIL_APP_PASSWORD
+        sync: false   # 16-character Google App Password; never use your normal password

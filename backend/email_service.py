@@ -1,59 +1,51 @@
-"""Email delivery through the Resend API."""
+"""Email delivery through Gmail SMTP."""
 
-import json
 import os
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+import smtplib
+import ssl
+from email.message import EmailMessage
 
 from fastapi import HTTPException
 
 
 def send_verification_email(email: str, code: str, purpose: str = "signup") -> None:
-    """Send a signup or password-reset code using the configured Resend account."""
-    api_key = os.getenv("RESEND_API_KEY")
-    from_email = os.getenv("RESEND_FROM_EMAIL")
-    if not api_key or not from_email:
+    """Send a signup or password-reset code using a Gmail app password."""
+    sender_email = os.getenv("GMAIL_ADDRESS")
+    app_password = os.getenv("GMAIL_APP_PASSWORD")
+    if not sender_email or not app_password:
         raise HTTPException(
             status_code=503,
             detail="Email verification is not configured. Please try again later.",
         )
 
     is_password_reset = purpose == "password_reset"
-    subject = (
+    action = "reset your password" if is_password_reset else "verify your email"
+    message = EmailMessage()
+    message["Subject"] = (
         "Your HostelSplit password reset code"
         if is_password_reset
         else "Your HostelSplit verification code"
     )
-    action = "reset your password" if is_password_reset else "verify your email"
-    body = json.dumps(
-        {
-            "from": from_email,
-            "to": [email],
-            "subject": subject,
-            "html": (
-                f"<p>Use this code to {action}: "
-                f"<strong>{code}</strong>.</p><p>It expires in 10 minutes.</p>"
-            ),
-        }
-    ).encode("utf-8")
-    request = Request(
-        "https://api.resend.com/emails",
-        data=body,
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        },
-        method="POST",
+    message["From"] = f"HostelSplit <{sender_email}>"
+    message["To"] = email
+    message.set_content(
+        f"Use this code to {action}: {code}. It expires in 10 minutes."
     )
+    message.add_alternative(
+        f"<p>Use this code to {action}: <strong>{code}</strong>.</p>"
+        "<p>It expires in 10 minutes.</p>",
+        subtype="html",
+    )
+
     try:
-        with urlopen(request, timeout=10) as response:
-            if response.status not in (200, 201):
-                raise HTTPException(
-                    status_code=502,
-                    detail="Could not send verification email. Please try again.",
-                )
-    except (HTTPError, URLError, TimeoutError) as exc:
+        with smtplib.SMTP("smtp.gmail.com", 587, timeout=10) as smtp:
+            smtp.ehlo()
+            smtp.starttls(context=ssl.create_default_context())
+            smtp.ehlo()
+            smtp.login(sender_email, app_password)
+            smtp.send_message(message)
+    except (smtplib.SMTPException, OSError, TimeoutError) as exc:
         raise HTTPException(
             status_code=502,
-            detail="Could not send verification email. Please try again.",
+            detail="Could not send verification email. Check the email sender configuration.",
         ) from exc
