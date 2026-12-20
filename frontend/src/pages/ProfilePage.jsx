@@ -5,6 +5,7 @@ import { useAuth } from "../context/AuthContext";
 export default function ProfilePage({ onBack }) {
   const { user, updateProfile } = useAuth();
   const [name, setName] = useState(user?.name || "");
+  const [username, setUsername] = useState(user?.username || "");
   const [upiId, setUpiId] = useState(user?.upi_id || "");
   const [bhawanRoom, setBhawanRoom] = useState(user?.bhawan_room || "");
   const [saving, setSaving] = useState(false);
@@ -17,7 +18,7 @@ export default function ProfilePage({ onBack }) {
     setSaved(false);
     setError("");
     try {
-      await updateProfile({ name, upi_id: upiId, bhawan_room: bhawanRoom });
+      await updateProfile({ name, username, upi_id: upiId, bhawan_room: bhawanRoom });
       setSaved(true);
     } catch (err) {
       setError(err.message);
@@ -38,7 +39,7 @@ export default function ProfilePage({ onBack }) {
       <div className="rounded-xl border border-stone-200 bg-white p-6">
         <h1 className="text-lg font-bold text-stone-900">Profile settings</h1>
         <p className="mt-1 text-xs text-stone-500">
-          Your UPI ID is used to generate instant payment links &amp; QR codes during settle-up.
+          Your username is how friends find you. Your UPI ID is used for payment links and QR codes.
         </p>
 
         {error && (
@@ -55,23 +56,27 @@ export default function ProfilePage({ onBack }) {
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div>
             <label className="mb-1 block text-xs font-medium text-stone-600">
-              Email
-            </label>
-            <input
-              type="text"
-              value={user?.email || ""}
-              disabled
-              className="w-full rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-sm text-stone-500"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-stone-600">
               Name
             </label>
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
+              className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+              required
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-stone-600">
+              Username
+            </label>
+            <input
+              type="text"
+              minLength={3}
+              maxLength={32}
+              pattern="[A-Za-z0-9_]{3,32}"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
               className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
               required
             />

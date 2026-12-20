@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, KeyRound, Plus, Share2, UserPlus, X } from "lucide-react";
 import { apiFetch } from "../api";
+import UserSearch from "../components/UserSearch";
 import {
   GROUP_CATEGORIES,
   buildWhatsAppShareUrl,
@@ -22,7 +23,6 @@ export default function DashboardPage({ onOpenGroup }) {
   const [showAddFriend, setShowAddFriend] = useState(false);
   const [friendMode, setFriendMode] = useState("registered"); // "registered" | "guest"
   const [friendName, setFriendName] = useState("");
-  const [friendEmail, setFriendEmail] = useState("");
   const [friendUpi, setFriendUpi] = useState("");
   const [friendRoom, setFriendRoom] = useState("");
 
@@ -70,42 +70,37 @@ export default function DashboardPage({ onOpenGroup }) {
 
   function resetFriendForm() {
     setFriendName("");
-    setFriendEmail("");
     setFriendUpi("");
     setFriendRoom("");
     setFriendMode("registered");
   }
 
-  async function handleAddFriend(e) {
+  async function handleSelectFriend(foundUser) {
+    try {
+      const created = await apiFetch("/api/friends", {
+        method: "POST",
+        body: JSON.stringify({ username: foundUser.username }),
+      });
+      setShowAddFriend(false);
+      resetFriendForm();
+      onOpenGroup(created.id);
+    } catch (err) {
+      throw new Error(err.message);
+    }
+  }
+
+  async function handleAddGuestFriend(e) {
     e.preventDefault();
     setModalError("");
-
-    const isGuest = friendMode === "guest";
-    if (isGuest && !friendName.trim()) {
-      setModalError("Enter a name for your guest friend.");
-      return;
-    }
-    if (!isGuest && !friendEmail.trim()) {
-      setModalError("Enter your friend's registered email.");
-      return;
-    }
-
     try {
-      const created = await apiFetch(
-        isGuest ? "/api/friends/guest" : "/api/friends",
-        {
-          method: "POST",
-          body: JSON.stringify(
-            isGuest
-              ? {
-                  name: friendName.trim(),
-                  upi_id: friendUpi.trim(),
-                  bhawan_room: friendRoom.trim(),
-                }
-              : { email: friendEmail.trim() }
-          ),
-        }
-      );
+      const created = await apiFetch("/api/friends/guest", {
+        method: "POST",
+        body: JSON.stringify({
+          name: friendName.trim(),
+          upi_id: friendUpi.trim(),
+          bhawan_room: friendRoom.trim(),
+        }),
+      });
       setShowAddFriend(false);
       resetFriendForm();
       onOpenGroup(created.id);
@@ -435,7 +430,7 @@ export default function DashboardPage({ onOpenGroup }) {
             {/* Mode switcher */}
             <div className="mb-3 grid grid-cols-2 gap-1 rounded-lg bg-stone-100 p-1">
               {[
-                { id: "registered", label: "Registered (email)" },
+                { id: "registered", label: "Find account" },
                 { id: "guest", label: "Guest (name only)" },
               ].map((tab) => (
                 <button
@@ -458,7 +453,7 @@ export default function DashboardPage({ onOpenGroup }) {
 
             <p className="mb-3 text-xs text-stone-500">
               {friendMode === "registered"
-                ? "Link directly to a friend who already has a HostelSplit account. The email must be registered."
+                ? "Find someone by their display name or username."
                 : "Friend hasn't signed up yet? Add them by name and track bills now. They can claim this profile later with the invite code."}
             </p>
 
@@ -468,23 +463,24 @@ export default function DashboardPage({ onOpenGroup }) {
               </div>
             )}
 
-            <form onSubmit={handleAddFriend} className="space-y-3">
-              {friendMode === "registered" ? (
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-stone-600">
-                    Friend&apos;s registered email
-                  </label>
-                  <input
-                    type="email"
-                    placeholder="friend@iitr.ac.in"
-                    value={friendEmail}
-                    onChange={(e) => setFriendEmail(e.target.value)}
-                    className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
-                    required
-                  />
+            {friendMode === "registered" ? (
+              <div className="space-y-3">
+                <UserSearch onSelect={handleSelectFriend} buttonLabel="Start ledger" />
+                <div className="flex justify-end pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAddFriend(false);
+                      resetFriendForm();
+                    }}
+                    className="rounded-lg border border-stone-200 px-3.5 py-2 text-xs font-semibold text-stone-600"
+                  >
+                    Cancel
+                  </button>
                 </div>
-              ) : (
-                <>
+              </div>
+            ) : (
+              <form onSubmit={handleAddGuestFriend} className="space-y-3">
                   <div>
                     <label className="mb-1 block text-xs font-medium text-stone-600">
                       Friend&apos;s name
@@ -514,27 +510,26 @@ export default function DashboardPage({ onOpenGroup }) {
                       className="w-full rounded-lg border border-stone-300 px-2.5 py-2 text-xs"
                     />
                   </div>
-                </>
-              )}
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowAddFriend(false);
-                    resetFriendForm();
-                  }}
-                  className="rounded-lg border border-stone-200 px-3.5 py-2 text-xs font-semibold text-stone-600"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="rounded-lg bg-stone-900 px-4 py-2 text-xs font-semibold text-white hover:bg-stone-800"
-                >
-                  Start ledger
-                </button>
-              </div>
-            </form>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAddFriend(false);
+                      resetFriendForm();
+                    }}
+                    className="rounded-lg border border-stone-200 px-3.5 py-2 text-xs font-semibold text-stone-600"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-stone-900 px-4 py-2 text-xs font-semibold text-white hover:bg-stone-800"
+                  >
+                    Start ledger
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

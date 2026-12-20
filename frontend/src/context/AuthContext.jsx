@@ -1,85 +1,48 @@
 import { createContext, useContext, useEffect, useState } from "react";
-import { apiFetch, getToken, setToken } from "../api";
+import { apiFetch, setToken } from "../api";
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [authError, setAuthError] = useState("");
 
   useEffect(() => {
-    const token = getToken();
-    if (!token) {
+    if (!localStorage.getItem("hostelsplit_token")) {
       setLoading(false);
       return;
     }
     apiFetch("/api/auth/me")
-      .then((me) => setUser(me))
-      .catch(() => {
+      .then(setUser)
+      .catch((error) => {
         setToken("");
         setUser(null);
+        setAuthError(error.message);
       })
       .finally(() => setLoading(false));
   }, []);
 
-  async function login(email, password) {
-    const res = await apiFetch("/api/auth/login", {
+  async function login(username, password) {
+    const result = await apiFetch("/api/auth/login", {
       method: "POST",
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ username, password }),
     });
-    if (res.verification_required) {
-      return res;
-    }
-    setToken(res.token);
-    setUser(res.user);
-    return res.user;
+    setToken(result.token);
+    setUser(result.user);
+    setAuthError("");
+    return result.user;
   }
 
   async function signup(payload) {
-    const res = await apiFetch("/api/auth/signup", {
+    const result = await apiFetch("/api/auth/signup", {
       method: "POST",
       body: JSON.stringify(payload),
     });
-    if (res.verification_required) {
-      return res;
-    }
-    setToken(res.token);
-    setUser(res.user);
-    return res.user;
-  }
-
-  async function verifyEmail(email, code) {
-    const res = await apiFetch("/api/auth/verify-email", {
-      method: "POST",
-      body: JSON.stringify({ email, code }),
-    });
-    setToken(res.token);
-    setUser(res.user);
-    return res.user;
-  }
-
-  async function resendVerification(email) {
-    return apiFetch("/api/auth/resend-verification", {
-      method: "POST",
-      body: JSON.stringify({ email }),
-    });
-  }
-
-  async function forgotPassword(email) {
-    return apiFetch("/api/auth/forgot-password", {
-      method: "POST",
-      body: JSON.stringify({ email }),
-    });
-  }
-
-  async function resetPassword(email, code, newPassword) {
-    const res = await apiFetch("/api/auth/reset-password", {
-      method: "POST",
-      body: JSON.stringify({ email, code, new_password: newPassword }),
-    });
-    setToken(res.token);
-    setUser(res.user);
-    return res.user;
+    setToken(result.token);
+    setUser(result.user);
+    setAuthError("");
+    return result.user;
   }
 
   async function updateProfile(payload) {
@@ -94,22 +57,12 @@ export function AuthProvider({ children }) {
   function logout() {
     setToken("");
     setUser(null);
+    setAuthError("");
   }
 
   return (
     <AuthContext.Provider
-      value={{
-        user,
-        loading,
-        login,
-        signup,
-        verifyEmail,
-        resendVerification,
-        forgotPassword,
-        resetPassword,
-        updateProfile,
-        logout,
-      }}
+      value={{ user, loading, authError, login, signup, updateProfile, logout }}
     >
       {children}
     </AuthContext.Provider>

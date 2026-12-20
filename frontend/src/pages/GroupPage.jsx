@@ -18,6 +18,7 @@ import { apiFetch, downloadGroupCsv } from "../api";
 import AddExpenseModal from "../components/AddExpenseModal";
 import GroupAnalytics from "../components/GroupAnalytics";
 import SettleUpModal from "../components/SettleUpModal";
+import UserSearch from "../components/UserSearch";
 import { useAuth } from "../context/AuthContext";
 import {
   EXPENSE_CATEGORIES,
@@ -44,6 +45,7 @@ export default function GroupPage({ groupId, onBack }) {
   const [preselectedTransfer, setPreselectedTransfer] = useState(null);
 
   const [showGuestModal, setShowGuestModal] = useState(false);
+  const [memberMode, setMemberMode] = useState("registered");
   const [guestName, setGuestName] = useState("");
   const [guestRoom, setGuestRoom] = useState("");
   const [guestUpi, setGuestUpi] = useState("");
@@ -127,6 +129,19 @@ export default function GroupPage({ groupId, onBack }) {
     loadGroup();
   }
 
+  async function handleAddRegisteredMember(foundUser) {
+    try {
+      await apiFetch(`/api/groups/${groupId}/members`, {
+        method: "POST",
+        body: JSON.stringify({ username: foundUser.username }),
+      });
+      setShowGuestModal(false);
+      loadGroup();
+    } catch (addError) {
+      throw new Error(addError.message);
+    }
+  }
+
   async function handleDeleteGroup() {
     if (!window.confirm(`Delete "${group.name}" and all its expenses?`)) return;
     await apiFetch(`/api/groups/${groupId}`, { method: "DELETE" });
@@ -206,7 +221,7 @@ export default function GroupPage({ groupId, onBack }) {
               className="flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
             >
               <UserPlus className="h-3.5 w-3.5 text-stone-500" />
-              Add roommate
+              Add member
             </button>
           )}
           <button
@@ -643,9 +658,7 @@ export default function GroupPage({ groupId, onBack }) {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/40 p-3 backdrop-blur-xs">
           <div className="w-full max-w-md rounded-xl border border-stone-200 bg-white p-5 shadow-xl">
             <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-base font-bold text-stone-900">
-                Add roommate placeholder
-              </h3>
+              <h3 className="text-base font-bold text-stone-900">Add group member</h3>
               <button
                 onClick={() => setShowGuestModal(false)}
                 className="rounded-lg p-1 text-stone-400 hover:bg-stone-100"
@@ -653,10 +666,32 @@ export default function GroupPage({ groupId, onBack }) {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <p className="mb-4 text-xs text-stone-500">
-              Split bills with someone before they sign up. They can claim this entry when joining with the invite code.
-            </p>
+            <div className="mb-4 grid grid-cols-2 gap-1 rounded-lg bg-stone-100 p-1">
+              {[
+                { id: "registered", label: "Find account" },
+                { id: "guest", label: "Add placeholder" },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setMemberMode(tab.id)}
+                  className={`rounded-md py-1.5 text-xs font-semibold ${
+                    memberMode === tab.id
+                      ? "bg-white text-stone-900 shadow-2xs"
+                      : "text-stone-500 hover:text-stone-900"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+            {memberMode === "registered" ? (
+              <UserSearch onSelect={handleAddRegisteredMember} buttonLabel="Add" />
+            ) : (
             <form onSubmit={handleAddGuest} className="space-y-3">
+              <p className="text-xs text-stone-500">
+                Add someone who hasn’t created an account yet.
+              </p>
               <input
                 type="text"
                 placeholder="Name (e.g., Kabir)"
@@ -695,6 +730,7 @@ export default function GroupPage({ groupId, onBack }) {
                 </button>
               </div>
             </form>
+            )}
           </div>
         </div>
       )}
