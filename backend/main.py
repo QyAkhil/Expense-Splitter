@@ -86,7 +86,6 @@ def _serialize_user(user: User) -> dict:
         name=user.name,
         username=user.username,
         upi_id=user.upi_id,
-        bhawan_room=user.bhawan_room,
         is_guest=user.is_guest,
     ).model_dump()
 
@@ -328,15 +327,19 @@ def update_profile(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Update the authenticated user's name, username, UPI ID, and Bhawan/Room."""
-    username = payload.username.strip().lower()
-    existing = db.query(User).filter(User.username == username, User.id != current_user.id).first()
-    if existing:
-        raise HTTPException(status_code=409, detail="That username is already taken")
+    """Update profile details; a username can only be chosen once."""
+    if current_user.username is None:
+        if payload.username is None:
+            raise HTTPException(status_code=400, detail="Choose a username to finish setting up your profile")
+        username = payload.username.strip().lower()
+        existing = db.query(User).filter(User.username == username).first()
+        if existing:
+            raise HTTPException(status_code=409, detail="That username is already taken")
+        current_user.username = username
+    elif payload.username and payload.username.strip().lower() != current_user.username:
+        raise HTTPException(status_code=400, detail="Your username cannot be changed after it is set")
     current_user.name = payload.name.strip()
-    current_user.username = username
     current_user.upi_id = payload.upi_id.strip()
-    current_user.bhawan_room = payload.bhawan_room.strip()
     try:
         db.commit()
     except IntegrityError:
@@ -386,7 +389,6 @@ def get_dashboard(current_user: User = Depends(get_current_user), db: Session = 
                 "id": grp.id,
                 "name": display_name,
                 "upi_id": other_member.upi_id if other_member else "",
-                "bhawan_room": other_member.bhawan_room if other_member else "",
                 "is_guest": other_member.is_guest if other_member else False,
                 "invite_code": grp.invite_code,
                 "total_spent_paise": total_spent,
@@ -520,7 +522,6 @@ def create_guest_friend(
         name=payload.name.strip(),
         email=None,
         upi_id=payload.upi_id.strip(),
-        bhawan_room=payload.bhawan_room.strip(),
         is_guest=True,
     )
     db.add(guest)
@@ -577,7 +578,7 @@ def preview_group_by_code(
     )
     already_member = any(m.user_id == current_user.id for m in members)
     guests = [
-        {"id": m.user.id, "name": m.user.name, "bhawan_room": m.user.bhawan_room}
+        {"id": m.user.id, "name": m.user.name}
         for m in members
         if m.user.is_guest
     ]
@@ -762,7 +763,6 @@ def add_guest_member(
         name=payload.name.strip(),
         email=None,
         upi_id=payload.upi_id.strip(),
-        bhawan_room=payload.bhawan_room.strip(),
         is_guest=True,
     )
     db.add(guest)

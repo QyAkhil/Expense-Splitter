@@ -35,7 +35,7 @@ I picked FastAPI over Node/Express because I'm already comfortable with Python, 
 
 ## Features
 - **Accounts & Groups:** Create groups (`Room`, `Mess / Canteen`, `Trip`, `Club / Fest`) and share a 6-character invite code.
-- **Accounts:** Sign up with a display name, unique username, and password. Email is not collected; password recovery is not available.
+- **Accounts:** Sign up with a display name, unique permanent username, and password. Email is not collected; password recovery is not available.
 - **1-on-1 Friend Ledgers:** Find a registered friend by username or display name, or add someone who hasn't signed up as a guest by name only.
 - **Guest Roommates:** Add a roommate to a group before they sign up; they can claim the profile and past splits when they join.
 - **Split Modes:** Equal (with per-member checkboxes), Exact amounts, Percentage, Shares/ratios, and an itemized receipt helper that assigns items to specific people.
@@ -101,7 +101,7 @@ Render's free disk is ephemeral, so production uses PostgreSQL (a free Supabase 
 4. Redeploy the backend once the Vercel URL is known so CORS picks up `FRONTEND_ORIGIN`.
 
 Render's free tier sleeps when idle, so the first request after a while can take about a minute.
-The app does not verify student identity or send password-reset emails. Existing email/password accounts can still sign in using their old email and password, then set a username in Profile. Existing profiles, groups, and expenses are preserved.
+The app does not verify student identity or send password-reset emails. Existing email/password accounts can still sign in using their old email and password, then choose a permanent username in Profile. Existing profiles, groups, and expenses are preserved; the removed Bhawan/room field and its stored values are deleted during the database migration.
 
 ## Deliverables
 - [x] User accounts, groups, and equal/exact/percentage splits

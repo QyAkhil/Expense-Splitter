@@ -21,9 +21,10 @@ class LoginRequest(BaseModel):
 
 class ProfileUpdateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
-    username: str = Field(..., min_length=3, max_length=32, pattern=USERNAME_PATTERN)
+    username: str | None = Field(
+        default=None, min_length=3, max_length=32, pattern=USERNAME_PATTERN
+    )
     upi_id: str = Field(default="", max_length=100)
-    bhawan_room: str = Field(default="", max_length=100)
 
 
 class UserOut(BaseModel):
@@ -31,7 +32,6 @@ class UserOut(BaseModel):
     name: str
     username: str | None
     upi_id: str
-    bhawan_room: str
     is_guest: bool
 
 
@@ -61,7 +61,6 @@ class GuestFriendRequest(BaseModel):
 
     name: str = Field(..., min_length=1, max_length=100)
     upi_id: str = Field(default="", max_length=100)
-    bhawan_room: str = Field(default="", max_length=100)
 
 
 class GroupJoinRequest(BaseModel):
@@ -74,7 +73,6 @@ class GuestMemberRequest(BaseModel):
 
     name: str = Field(..., min_length=1, max_length=100)
     upi_id: str = Field(default="", max_length=100)
-    bhawan_room: str = Field(default="", max_length=100)
 
 
 class ClaimGuestRequest(BaseModel):

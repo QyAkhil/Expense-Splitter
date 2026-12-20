@@ -39,7 +39,7 @@ def _signup(client, name: str, username: str, **extra):
     )
     assert res.status_code == 201
     result = res.json()
-    profile_fields = {key: extra[key] for key in ("upi_id", "bhawan_room") if key in extra}
+    profile_fields = {key: extra[key] for key in ("upi_id",) if key in extra}
     if profile_fields:
         profile_fields.update({"name": name, "username": username})
         updated = client.put(
@@ -56,6 +56,7 @@ def test_username_signup_login_and_protected_profile():
     with TestClient(app) as client:
         token, user = _signup(client, "Akhil Sharma", "akhil_7")
         assert user["username"] == "akhil_7"
+        assert "bhawan_room" not in user
         assert client.get("/api/auth/me", headers=_auth_header(token)).json() == user
         assert client.get("/api/auth/me").status_code == 401
         signed_in = client.post(
@@ -72,6 +73,16 @@ def test_username_signup_login_and_protected_profile():
             "/api/auth/signup",
             json={"name": "Duplicate", "username": "AKHIL_7", "password": "password123"},
         ).status_code == 409
+        changed_username = client.put(
+            "/api/auth/profile",
+            headers=_auth_header(token),
+            json={
+                "name": user["name"],
+                "username": "different_name",
+                "upi_id": "",
+            },
+        )
+        assert changed_username.status_code == 400
 
 
 def test_existing_database_migration_adds_username_without_losing_legacy_passwords():
@@ -102,11 +113,16 @@ def test_existing_database_migration_adds_username_without_losing_legacy_passwor
             INSERT INTO users
                 (name, email, password_hash, upi_id, bhawan_room, is_guest, created_at)
             VALUES
-                ('Legacy Student', 'legacy@iitr.ac.in', '{legacy_salt}${legacy_password_hash}', '', '', 0, CURRENT_TIMESTAMP)
+                ('Legacy Student', 'legacy@iitr.ac.in', '{legacy_salt}${legacy_password_hash}', '', 'RJB 204', 0, CURRENT_TIMESTAMP)
             """
         )
 
     database.init_db()
+    with database.engine.connect() as conn:
+        remaining_user_columns = {
+            row[1] for row in conn.exec_driver_sql("PRAGMA table_info(users)").fetchall()
+        }
+    assert "bhawan_room" not in remaining_user_columns
     db = database.SessionLocal()
     try:
         legacy_user = db.query(database.User).filter_by(email="legacy@iitr.ac.in").one()
@@ -128,11 +144,20 @@ def test_existing_database_migration_adds_username_without_losing_legacy_passwor
                 "name": "Legacy Student",
                 "username": "legacy_student",
                 "upi_id": "",
-                "bhawan_room": "",
             },
         )
         assert updated.status_code == 200
         assert updated.json()["username"] == "legacy_student"
+        locked_username = client.put(
+            "/api/auth/profile",
+            headers=_auth_header(legacy_login.json()["token"]),
+            json={
+                "name": "Legacy Student",
+                "username": "another_username",
+                "upi_id": "",
+            },
+        )
+        assert locked_username.status_code == 400
 
 
 def test_search_by_name_or_username_and_add_existing_user_to_group():
@@ -189,14 +214,12 @@ def test_full_hostel_expense_workflow():
             "Akhil",
             "akhil",
             upi_id="akhil@oksbi",
-            bhawan_room="Rajendra Bhawan 204",
         )
         token2, user2 = _signup(
             client,
             "Rohan",
             "rohan",
             upi_id="rohan@okicici",
-            bhawan_room="Rajendra Bhawan 205",
         )
 
         # 2. Create group + add a placeholder guest roommate (name only, no email)
@@ -210,13 +233,14 @@ def test_full_hostel_expense_workflow():
 
         guest_res = client.post(
             f"/api/groups/{group['id']}/guests",
-            json={"name": "Kabir (Guest)", "bhawan_room": "RJB 206"},
+            json={"name": "Kabir (Guest)"},
             headers=_auth_header(token1),
         )
         assert guest_res.status_code == 201
         guest = guest_res.json()
         assert guest["is_guest"] is True
         assert guest["username"] is None
+        assert "bhawan_room" not in guest
 
         # 3. User 1 logs an equal canteen expense split 2 ways (₹300 = 30000 paise)
         exp_res = client.post(
@@ -379,7 +403,7 @@ def test_guest_friend_by_name_only():
 
         res = client.post(
             "/api/friends/guest",
-            json={"name": "Kabir", "upi_id": "kabir@okhdfc", "bhawan_room": "RJB 206"},
+            json={"name": "Kabir", "upi_id": "kabir@okhdfc"},
             headers=_auth_header(token),
         )
         assert res.status_code == 201

@@ -57,7 +57,6 @@ class User(Base):
     email = Column(String(255), unique=True, nullable=True, index=True)
     password_hash = Column(String(255), nullable=True)
     upi_id = Column(String(100), default="", nullable=False)
-    bhawan_room = Column(String(100), default="", nullable=False)
     is_guest = Column(Boolean, default=False, nullable=False)
     email_verified = Column(Boolean, default=False, nullable=False)
     token_version = Column(Integer, default=0, nullable=False)
@@ -162,6 +161,9 @@ def init_db() -> None:
     Base.metadata.create_all(bind=engine)
     with engine.begin() as conn:
         user_cols = {column["name"] for column in inspect(conn).get_columns("users")}
+        if "bhawan_room" in user_cols:
+            # Intentionally remove the obsolete field and its stored values.
+            conn.exec_driver_sql("ALTER TABLE users DROP COLUMN bhawan_room")
         if "username" not in user_cols:
             conn.exec_driver_sql("ALTER TABLE users ADD COLUMN username VARCHAR(32)")
         if "password_hash" not in user_cols:

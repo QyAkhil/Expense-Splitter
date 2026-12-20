@@ -7,7 +7,6 @@ export default function ProfilePage({ onBack }) {
   const [name, setName] = useState(user?.name || "");
   const [username, setUsername] = useState(user?.username || "");
   const [upiId, setUpiId] = useState(user?.upi_id || "");
-  const [bhawanRoom, setBhawanRoom] = useState(user?.bhawan_room || "");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
@@ -18,7 +17,7 @@ export default function ProfilePage({ onBack }) {
     setSaved(false);
     setError("");
     try {
-      await updateProfile({ name, username, upi_id: upiId, bhawan_room: bhawanRoom });
+      await updateProfile({ name, username, upi_id: upiId });
       setSaved(true);
     } catch (err) {
       setError(err.message);
@@ -39,7 +38,7 @@ export default function ProfilePage({ onBack }) {
       <div className="rounded-xl border border-stone-200 bg-white p-6">
         <h1 className="text-lg font-bold text-stone-900">Profile settings</h1>
         <p className="mt-1 text-xs text-stone-500">
-          Your username is how friends find you. Your UPI ID is used for payment links and QR codes.
+          Your username is permanent once set. Your UPI ID is used for payment links and QR codes.
         </p>
 
         {error && (
@@ -77,9 +76,15 @@ export default function ProfilePage({ onBack }) {
               pattern="[A-Za-z0-9_]{3,32}"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
+              disabled={Boolean(user?.username)}
+              className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none disabled:bg-stone-50 disabled:text-stone-500"
               required
             />
+            {!user?.username && (
+              <p className="mt-1 text-[11px] text-stone-500">
+                Choose a username to finish setting up your account. You can’t change it later.
+              </p>
+            )}
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-stone-600">
@@ -91,18 +96,6 @@ export default function ProfilePage({ onBack }) {
               value={upiId}
               onChange={(e) => setUpiId(e.target.value)}
               className="w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-sm focus:border-stone-900 focus:outline-none"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-stone-600">
-              Bhawan &amp; Room
-            </label>
-            <input
-              type="text"
-              placeholder="Rajendra Bhawan 204"
-              value={bhawanRoom}
-              onChange={(e) => setBhawanRoom(e.target.value)}
-              className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:border-stone-900 focus:outline-none"
             />
           </div>
           <button
