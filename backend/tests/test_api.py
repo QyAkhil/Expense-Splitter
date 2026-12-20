@@ -2,10 +2,9 @@
 
 import os
 import sys
-from datetime import timedelta
+import hashlib
 
 import pytest
-import jwt
 from fastapi.testclient import TestClient
 
 # Ensure backend directory is importable and use an isolated test SQLite DB
@@ -20,19 +19,11 @@ import database  # noqa: E402
 import main  # noqa: E402
 from main import app  # noqa: E402
 
-SENT_VERIFICATION_CODES = {}
-
 
 @pytest.fixture(autouse=True)
-def clean_db(monkeypatch):
+def clean_db():
     database.Base.metadata.drop_all(bind=database.engine)
     database.Base.metadata.create_all(bind=database.engine)
-    SENT_VERIFICATION_CODES.clear()
-    monkeypatch.setattr(
-        main,
-        "send_verification_email",
-        lambda email, code, purpose="signup": SENT_VERIFICATION_CODES.__setitem__(email, code),
-    )
     yield
     database.Base.metadata.drop_all(bind=database.engine)
 
@@ -41,223 +32,54 @@ def _auth_header(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _wrong_code(code: str) -> str:
-    return ("1" if code[0] != "1" else "2") + code[1:]
-
-
-def test_login_session_expires_after_thirty_days():
-    token = main.create_access_token(1)
-    claims = jwt.decode(token, main.JWT_SECRET, algorithms=["HS256"])
-    assert claims["exp"] - claims["iat"] == 30 * 24 * 60 * 60
-
-
-def _signup(client, name: str, email: str, **extra):
+def _signup(client, name: str, username: str, **extra):
     res = client.post(
         "/api/auth/signup",
-        json={"name": name, "email": email, "password": "password123", **extra},
+        json={"name": name, "username": username, "password": "password123"},
     )
-    assert res.status_code == 202
-    verify_res = client.post(
-        "/api/auth/verify-email",
-        json={"email": email, "code": SENT_VERIFICATION_CODES[email]},
-    )
-    assert verify_res.status_code == 200
-    body = verify_res.json()
-    return body["token"], body["user"]
+    assert res.status_code == 201
+    result = res.json()
+    profile_fields = {key: extra[key] for key in ("upi_id", "bhawan_room") if key in extra}
+    if profile_fields:
+        profile_fields.update({"name": name, "username": username})
+        updated = client.put(
+            "/api/auth/profile",
+            headers=_auth_header(result["token"]),
+            json=profile_fields,
+        )
+        assert updated.status_code == 200
+        result["user"] = updated.json()
+    return result["token"], result["user"]
 
 
-def test_signup_requires_email_verification_before_authentication():
+def test_username_signup_login_and_protected_profile():
     with TestClient(app) as client:
-        signup = client.post(
-            "/api/auth/signup",
-            json={
-                "name": "Akhil",
-                "email": "akhil-verify@iitr.ac.in",
-                "password": "password123",
-            },
-        )
-        assert signup.status_code == 202
-        assert signup.json()["verification_required"] is True
-
-        login = client.post(
+        token, user = _signup(client, "Akhil Sharma", "akhil_7")
+        assert user["username"] == "akhil_7"
+        assert client.get("/api/auth/me", headers=_auth_header(token)).json() == user
+        assert client.get("/api/auth/me").status_code == 401
+        signed_in = client.post(
             "/api/auth/login",
-            json={"email": "akhil-verify@iitr.ac.in", "password": "password123"},
+            json={"username": "AKHIL_7", "password": "password123"},
         )
-        assert login.status_code == 200
-        assert login.json()["verification_required"] is True
-        assert "token" not in login.json()
-        db = database.SessionLocal()
-        try:
-            unverified_user = db.query(database.User).filter_by(
-                email="akhil-verify@iitr.ac.in"
-            ).one()
-            old_style_token = main.create_access_token(unverified_user.id)
-        finally:
-            db.close()
-        blocked = client.get("/api/auth/me", headers=_auth_header(old_style_token))
-        assert blocked.status_code == 401
-
-        bad_code = client.post(
-            "/api/auth/verify-email",
-            json={
-                "email": "akhil-verify@iitr.ac.in",
-                "code": _wrong_code(SENT_VERIFICATION_CODES["akhil-verify@iitr.ac.in"]),
-            },
-        )
-        assert bad_code.status_code == 400
-
-        verified = client.post(
-            "/api/auth/verify-email",
-            json={
-                "email": "akhil-verify@iitr.ac.in",
-                "code": SENT_VERIFICATION_CODES["akhil-verify@iitr.ac.in"],
-            },
-        )
-        assert verified.status_code == 200
-        assert verified.json()["user"]["email"] == "akhil-verify@iitr.ac.in"
-
-        login_after_verify = client.post(
-            "/api/auth/login",
-            json={"email": "akhil-verify@iitr.ac.in", "password": "password123"},
-        )
-        assert login_after_verify.status_code == 200
-        assert "token" in login_after_verify.json()
-
-
-def test_forgot_password_resets_password_and_revokes_old_sessions():
-    with TestClient(app) as client:
-        old_token, user = _signup(client, "Akhil", "akhil-reset@iitr.ac.in")
-        unknown = client.post(
-            "/api/auth/forgot-password",
-            json={"email": "unknown-reset@iitr.ac.in"},
-        )
-        requested = client.post(
-            "/api/auth/forgot-password",
-            json={"email": user["email"]},
-        )
-        assert unknown.status_code == requested.status_code == 202
-        assert unknown.json() == requested.json()
-
-        code = SENT_VERIFICATION_CODES[user["email"]]
-        invalid = client.post(
-            "/api/auth/reset-password",
-            json={
-                "email": user["email"],
-                "code": _wrong_code(code),
-                "new_password": "newpassword456",
-            },
-        )
-        assert invalid.status_code == 400
-
-        reset = client.post(
-            "/api/auth/reset-password",
-            json={
-                "email": user["email"],
-                "code": code,
-                "new_password": "newpassword456",
-            },
-        )
-        assert reset.status_code == 200
-        assert client.get(
-            "/api/auth/me",
-            headers=_auth_header(old_token),
-        ).status_code == 401
-
-        old_password_login = client.post(
-            "/api/auth/login",
-            json={"email": user["email"], "password": "password123"},
-        )
-        assert old_password_login.status_code == 401
-        new_password_login = client.post(
-            "/api/auth/login",
-            json={"email": user["email"], "password": "newpassword456"},
-        )
-        assert new_password_login.status_code == 200
-
-
-def test_signup_accepts_iitr_department_subdomain_emails():
-    with TestClient(app) as client:
-        for email in (
-            "akhil_k@me.iitr.ac.in",
-            "hardik@ee.iitr.ac.in",
-            "student@another-branch.iitr.ac.in",
-        ):
-            response = client.post(
-                "/api/auth/signup",
-                json={"name": "IITR Student", "email": email, "password": "password123"},
-            )
-            assert response.status_code == 202
-        external_email = client.post(
-            "/api/auth/signup",
-            json={
-                "name": "External",
-                "email": "student@example.com",
-                "password": "password123",
-            },
-        )
-        assert external_email.status_code == 422
-
-
-def test_verification_code_expiry_attempt_limit_and_resend():
-    with TestClient(app) as client:
-        email = "akhil-otp-limits@iitr.ac.in"
-        signup = client.post(
-            "/api/auth/signup",
-            json={"name": "Akhil", "email": email, "password": "password123"},
-        )
-        assert signup.status_code == 202
-        original_code = SENT_VERIFICATION_CODES[email]
-
-        db = database.SessionLocal()
-        try:
-            verification = db.query(database.EmailVerification).one()
-            verification.expires_at = database.utcnow() - timedelta(minutes=1)
-            verification.sent_at = database.utcnow() - timedelta(minutes=2)
-            db.commit()
-        finally:
-            db.close()
-
-        expired = client.post(
-            "/api/auth/verify-email",
-            json={"email": email, "code": original_code},
-        )
-        assert expired.status_code == 400
-
-        resend = client.post("/api/auth/resend-verification", json={"email": email})
-        assert resend.status_code == 202
-        resent_code = SENT_VERIFICATION_CODES[email]
-        assert resent_code != original_code
-
-        for _ in range(5):
-            invalid = client.post(
-                "/api/auth/verify-email",
-                json={"email": email, "code": _wrong_code(resent_code)},
-            )
-            assert invalid.status_code == 400
-
-        locked = client.post(
-            "/api/auth/verify-email",
-            json={"email": email, "code": resent_code},
-        )
-        assert locked.status_code == 429
-
-        db = database.SessionLocal()
-        try:
-            verification = db.query(database.EmailVerification).one()
-            verification.sent_at = database.utcnow() - timedelta(minutes=2)
-            db.commit()
-        finally:
-            db.close()
-        resent = client.post("/api/auth/resend-verification", json={"email": email})
-        assert resent.status_code == 202
+        assert signed_in.status_code == 200
+        assert signed_in.json()["user"]["id"] == user["id"]
         assert client.post(
-            "/api/auth/verify-email",
-            json={"email": email, "code": SENT_VERIFICATION_CODES[email]},
-        ).status_code == 200
+            "/api/auth/login",
+            json={"username": "akhil_7", "password": "incorrect"},
+        ).status_code == 401
+        assert client.post(
+            "/api/auth/signup",
+            json={"name": "Duplicate", "username": "AKHIL_7", "password": "password123"},
+        ).status_code == 409
 
 
-def test_existing_database_migration_marks_old_accounts_unverified():
+def test_existing_database_migration_adds_username_without_losing_legacy_passwords():
     database.Base.metadata.drop_all(bind=database.engine)
+    legacy_salt = "legacy-salt"
+    legacy_password_hash = hashlib.pbkdf2_hmac(
+        "sha256", b"legacy-password", legacy_salt.encode(), 120_000
+    ).hex()
     with database.engine.begin() as conn:
         conn.exec_driver_sql(
             """
@@ -269,16 +91,18 @@ def test_existing_database_migration_marks_old_accounts_unverified():
                 upi_id VARCHAR(100) NOT NULL DEFAULT '',
                 bhawan_room VARCHAR(100) NOT NULL DEFAULT '',
                 is_guest BOOLEAN NOT NULL DEFAULT 0,
+                email_verified BOOLEAN NOT NULL DEFAULT 1,
+                token_version INTEGER NOT NULL DEFAULT 0,
                 created_at DATETIME NOT NULL
             )
             """
         )
         conn.exec_driver_sql(
-            """
+            f"""
             INSERT INTO users
                 (name, email, password_hash, upi_id, bhawan_room, is_guest, created_at)
             VALUES
-                ('Akhil', 'legacy@iitr.ac.in', 'hash', '', '', 0, CURRENT_TIMESTAMP)
+                ('Legacy Student', 'legacy@iitr.ac.in', '{legacy_salt}${legacy_password_hash}', '', '', 0, CURRENT_TIMESTAMP)
             """
         )
 
@@ -286,9 +110,75 @@ def test_existing_database_migration_marks_old_accounts_unverified():
     db = database.SessionLocal()
     try:
         legacy_user = db.query(database.User).filter_by(email="legacy@iitr.ac.in").one()
-        assert legacy_user.email_verified is False
+        assert legacy_user.username is None
+        assert legacy_user.password_hash == f"{legacy_salt}${legacy_password_hash}"
     finally:
         db.close()
+    with TestClient(app) as client:
+        legacy_login = client.post(
+            "/api/auth/login",
+            json={"username": "legacy@iitr.ac.in", "password": "legacy-password"},
+        )
+        assert legacy_login.status_code == 200
+        assert legacy_login.json()["user"]["username"] is None
+        updated = client.put(
+            "/api/auth/profile",
+            headers=_auth_header(legacy_login.json()["token"]),
+            json={
+                "name": "Legacy Student",
+                "username": "legacy_student",
+                "upi_id": "",
+                "bhawan_room": "",
+            },
+        )
+        assert updated.status_code == 200
+        assert updated.json()["username"] == "legacy_student"
+
+
+def test_search_by_name_or_username_and_add_existing_user_to_group():
+    with TestClient(app) as client:
+        owner_token, owner = _signup(client, "Akhil Sharma", "akhil")
+        _, target = _signup(client, "Rohan Mehta", "rohan_mehta")
+
+        by_name = client.get(
+            "/api/users/search?q=Rohan",
+            headers=_auth_header(owner_token),
+        )
+        assert by_name.status_code == 200
+        assert by_name.json() == [
+            {"id": target["id"], "name": "Rohan Mehta", "username": "rohan_mehta"}
+        ]
+        by_username = client.get(
+            "/api/users/search?q=ROHAN_",
+            headers=_auth_header(owner_token),
+        )
+        assert by_username.json()[0]["username"] == "rohan_mehta"
+
+        group = client.post(
+            "/api/groups",
+            json={"name": "Roommates"},
+            headers=_auth_header(owner_token),
+        ).json()
+        added = client.post(
+            f"/api/groups/{group['id']}/members",
+            json={"username": "rohan_mehta"},
+            headers=_auth_header(owner_token),
+        )
+        assert added.status_code == 201
+        duplicate = client.post(
+            f"/api/groups/{group['id']}/members",
+            json={"username": "rohan_mehta"},
+            headers=_auth_header(owner_token),
+        )
+        assert duplicate.status_code == 409
+        detail = client.get(
+            f"/api/groups/{group['id']}",
+            headers=_auth_header(owner_token),
+        )
+        assert {member["id"] for member in detail.json()["members"]} == {
+            owner["id"],
+            target["id"],
+        }
 
 
 def test_full_hostel_expense_workflow():
@@ -297,14 +187,14 @@ def test_full_hostel_expense_workflow():
         token1, user1 = _signup(
             client,
             "Akhil",
-            "akhil@iitr.ac.in",
+            "akhil",
             upi_id="akhil@oksbi",
             bhawan_room="Rajendra Bhawan 204",
         )
         token2, user2 = _signup(
             client,
             "Rohan",
-            "rohan@iitr.ac.in",
+            "rohan",
             upi_id="rohan@okicici",
             bhawan_room="Rajendra Bhawan 205",
         )
@@ -326,7 +216,7 @@ def test_full_hostel_expense_workflow():
         assert guest_res.status_code == 201
         guest = guest_res.json()
         assert guest["is_guest"] is True
-        assert guest["email"] is None
+        assert guest["username"] is None
 
         # 3. User 1 logs an equal canteen expense split 2 ways (₹300 = 30000 paise)
         exp_res = client.post(
@@ -399,22 +289,22 @@ def test_full_hostel_expense_workflow():
 
 def test_one_on_one_friend_ledger():
     with TestClient(app) as client:
-        t1, u1 = _signup(client, "Akhil", "akhil2@iitr.ac.in")
-        t2, u2 = _signup(client, "Vikram", "vikram@iitr.ac.in", upi_id="vikram@okaxis")
+        t1, u1 = _signup(client, "Akhil", "akhil2")
+        t2, u2 = _signup(client, "Vikram", "vikram", upi_id="vikram@okaxis")
 
-        # Add Vikram by email -> creates 1-on-1 ledger
+        # Add Vikram by username -> creates 1-on-1 ledger
         f_res = client.post(
             "/api/friends",
-            json={"email": "vikram@iitr.ac.in"},
+            json={"username": "VIKRAM"},
             headers=_auth_header(t1),
         )
         assert f_res.status_code == 201
         friend_group_id = f_res.json()["id"]
 
-        # Calling again with same email reuses the existing 1-on-1 ledger
+        # Calling again reuses the existing 1-on-1 ledger
         f_res2 = client.post(
             "/api/friends",
-            json={"email": "vikram@iitr.ac.in"},
+            json={"username": "vikram"},
             headers=_auth_header(t1),
         )
         assert f_res2.json()["id"] == friend_group_id
@@ -442,14 +332,14 @@ def test_one_on_one_friend_ledger():
         assert dash1["friends"][0]["upi_id"] == "vikram@okaxis"
 
 
-def test_friend_by_email_rejects_unregistered_and_invalid_emails():
+def test_friend_by_username_rejects_unknown_invalid_and_self():
     with TestClient(app) as client:
-        token, user = _signup(client, "Akhil", "akhil3@iitr.ac.in")
+        token, user = _signup(client, "Akhil", "akhil3")
 
-        # Unregistered email -> 404, and nothing is created
+        # Unknown username -> 404, and nothing is created
         res = client.post(
             "/api/friends",
-            json={"email": "ghost@iitr.ac.in"},
+            json={"username": "ghost_user"},
             headers=_auth_header(token),
         )
         assert res.status_code == 404
@@ -458,15 +348,15 @@ def test_friend_by_email_rejects_unregistered_and_invalid_emails():
         dash = client.get("/api/dashboard", headers=_auth_header(token)).json()
         assert dash["friends"] == []
 
-        # Malformed email -> 422
+        # Invalid username -> 422
         res = client.post(
             "/api/friends",
-            json={"email": "not-an-email"},
+            json={"username": "x"},
             headers=_auth_header(token),
         )
         assert res.status_code == 422
 
-        # Missing email -> 422 (a bare name no longer silently creates a guest here)
+        # Missing username -> 422
         res = client.post(
             "/api/friends",
             json={"name": "Kabir"},
@@ -477,7 +367,7 @@ def test_friend_by_email_rejects_unregistered_and_invalid_emails():
         # Adding yourself -> 400
         res = client.post(
             "/api/friends",
-            json={"email": "akhil3@iitr.ac.in"},
+            json={"username": "akhil3"},
             headers=_auth_header(token),
         )
         assert res.status_code == 400
@@ -485,7 +375,7 @@ def test_friend_by_email_rejects_unregistered_and_invalid_emails():
 
 def test_guest_friend_by_name_only():
     with TestClient(app) as client:
-        token, user = _signup(client, "Akhil", "akhil4@iitr.ac.in")
+        token, user = _signup(client, "Akhil", "akhil4")
 
         res = client.post(
             "/api/friends/guest",

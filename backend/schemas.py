@@ -5,45 +5,23 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-EMAIL_PATTERN = (
-    r"^[^@\s]+@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*iitr\.ac\.in$"
-)
+USERNAME_PATTERN = r"^[a-zA-Z0-9_]{3,32}$"
 
 
 class SignupRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
-    email: str = Field(..., min_length=3, max_length=255, pattern=EMAIL_PATTERN)
-    password: str = Field(..., min_length=6, max_length=128)
-    upi_id: str = Field(default="", max_length=100)
-    bhawan_room: str = Field(default="", max_length=100)
+    username: str = Field(..., min_length=3, max_length=32, pattern=USERNAME_PATTERN)
+    password: str = Field(..., min_length=8, max_length=128)
 
 
 class LoginRequest(BaseModel):
-    email: str = Field(..., min_length=3, max_length=255, pattern=EMAIL_PATTERN)
+    username: str = Field(..., min_length=1, max_length=255)
     password: str = Field(..., min_length=1, max_length=128)
-
-
-class EmailVerificationRequest(BaseModel):
-    email: str = Field(..., min_length=3, max_length=255, pattern=EMAIL_PATTERN)
-    code: str = Field(..., pattern=r"^\d{6}$")
-
-
-class ResendVerificationRequest(BaseModel):
-    email: str = Field(..., min_length=3, max_length=255, pattern=EMAIL_PATTERN)
-
-
-class ForgotPasswordRequest(BaseModel):
-    email: str = Field(..., min_length=3, max_length=255, pattern=EMAIL_PATTERN)
-
-
-class ResetPasswordRequest(BaseModel):
-    email: str = Field(..., min_length=3, max_length=255, pattern=EMAIL_PATTERN)
-    code: str = Field(..., pattern=r"^\d{6}$")
-    new_password: str = Field(..., min_length=6, max_length=128)
 
 
 class ProfileUpdateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
+    username: str = Field(..., min_length=3, max_length=32, pattern=USERNAME_PATTERN)
     upi_id: str = Field(default="", max_length=100)
     bhawan_room: str = Field(default="", max_length=100)
 
@@ -51,7 +29,7 @@ class ProfileUpdateRequest(BaseModel):
 class UserOut(BaseModel):
     id: int
     name: str
-    email: str | None
+    username: str | None
     upi_id: str
     bhawan_room: str
     is_guest: bool
@@ -69,9 +47,13 @@ class GroupCreateRequest(BaseModel):
 
 
 class FriendCreateRequest(BaseModel):
-    """Add a REGISTERED user as a 1-on-1 friend. Email is required and must belong to an account."""
+    """Add a registered user as a 1-on-1 friend using their username."""
 
-    email: str = Field(..., min_length=3, max_length=255, pattern=EMAIL_PATTERN)
+    username: str = Field(..., min_length=3, max_length=32, pattern=USERNAME_PATTERN)
+
+
+class GroupMemberCreateRequest(BaseModel):
+    username: str = Field(..., min_length=3, max_length=32, pattern=USERNAME_PATTERN)
 
 
 class GuestFriendRequest(BaseModel):

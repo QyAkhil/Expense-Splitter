@@ -1,4 +1,4 @@
-"""Authentication helpers: PBKDF2 password hashing and JWT token creation/verification."""
+"""Authentication helpers for username/password accounts and signed sessions."""
 
 import hashlib
 import hmac
@@ -15,71 +15,74 @@ from database import User, get_db
 
 JWT_SECRET = os.getenv("JWT_SECRET", "iitr-hostel-split-dev-secret-change-me")
 JWT_ALGORITHM = "HS256"
-TOKEN_EXPIRE_HOURS = 24 * 30  # 30 days
-
+TOKEN_EXPIRE_HOURS = 24 * 30
+PASSWORD_HASH_ITERATIONS = 310_000
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
 def hash_password(password: str) -> str:
-    """Hash a plaintext password using PBKDF2-HMAC-SHA256 with a random salt."""
+    """Hash a password with a random salt using PBKDF2-HMAC-SHA256."""
     salt = secrets.token_hex(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000)
-    return f"{salt}${dk.hex()}"
+    digest = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt.encode("utf-8"), PASSWORD_HASH_ITERATIONS
+    )
+    return f"{PASSWORD_HASH_ITERATIONS}${salt}${digest.hex()}"
 
 
 def verify_password(password: str, stored_hash: str) -> bool:
-    """Verify a plaintext password against a stored PBKDF2 hash."""
-    if not stored_hash or "$" not in stored_hash:
+    """Verify passwords using the current and previous PBKDF2 iteration counts."""
+    if not stored_hash:
         return False
-    salt, expected_hex = stored_hash.split("$", 1)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000)
-    return hmac.compare_digest(dk.hex(), expected_hex)
+    parts = stored_hash.split("$")
+    if len(parts) == 2:
+        iterations = 120_000
+        salt, expected_hex = parts
+    elif len(parts) == 3:
+        try:
+            iterations = int(parts[0])
+        except ValueError:
+            return False
+        salt, expected_hex = parts[1:]
+    else:
+        return False
+    digest = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt.encode("utf-8"), iterations
+    )
+    return hmac.compare_digest(digest.hex(), expected_hex)
 
 
 def create_access_token(user_id: int, token_version: int = 0) -> str:
-    """Create a signed JWT token containing the user ID."""
     now = datetime.now(timezone.utc)
-    payload = {
-        "sub": str(user_id),
-        "iat": now,
-        "exp": now + timedelta(hours=TOKEN_EXPIRE_HOURS),
-        "ver": token_version,
-    }
-    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+    return jwt.encode(
+        {
+            "sub": str(user_id),
+            "iat": now,
+            "exp": now + timedelta(hours=TOKEN_EXPIRE_HOURS),
+            "ver": token_version,
+        },
+        JWT_SECRET,
+        algorithm=JWT_ALGORITHM,
+    )
 
 
 def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> User:
-    """Extract and validate the authenticated user from the Bearer token."""
     if credentials is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication required",
-        )
+        raise HTTPException(status_code=401, detail="Authentication required")
     try:
         payload = jwt.decode(credentials.credentials, JWT_SECRET, algorithms=[JWT_ALGORITHM])
         user_id = int(payload["sub"])
         token_version = int(payload.get("ver", 0))
     except (jwt.PyJWTError, KeyError, ValueError):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token",
-        )
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
 
     user = (
         db.query(User)
-        .filter(
-            User.id == user_id,
-            User.is_guest.is_(False),
-            User.email_verified.is_(True),
-        )
+        .filter(User.id == user_id, User.is_guest.is_(False))
         .first()
     )
     if user is None or user.token_version != token_version:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User not found",
-        )
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
     return user

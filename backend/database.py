@@ -53,6 +53,7 @@ class User(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(100), nullable=False)
+    username = Column(String(32), nullable=True)
     email = Column(String(255), unique=True, nullable=True, index=True)
     password_hash = Column(String(255), nullable=True)
     upi_id = Column(String(100), default="", nullable=False)
@@ -61,20 +62,6 @@ class User(Base):
     email_verified = Column(Boolean, default=False, nullable=False)
     token_version = Column(Integer, default=0, nullable=False)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
-
-
-class EmailVerification(Base):
-    """Short-lived one-time code used to verify an account's email address."""
-
-    __tablename__ = "email_verifications"
-
-    id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True)
-    code_hash = Column(String(64), nullable=False)
-    purpose = Column(String(30), default="signup", nullable=False)
-    expires_at = Column(DateTime(timezone=True), nullable=False)
-    sent_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
-    attempts = Column(Integer, default=0, nullable=False)
 
 
 class Group(Base):
@@ -175,6 +162,10 @@ def init_db() -> None:
     Base.metadata.create_all(bind=engine)
     with engine.begin() as conn:
         user_cols = {column["name"] for column in inspect(conn).get_columns("users")}
+        if "username" not in user_cols:
+            conn.exec_driver_sql("ALTER TABLE users ADD COLUMN username VARCHAR(32)")
+        if "password_hash" not in user_cols:
+            conn.exec_driver_sql("ALTER TABLE users ADD COLUMN password_hash VARCHAR(255)")
         if "email_verified" not in user_cols:
             conn.exec_driver_sql(
                 "ALTER TABLE users ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT FALSE"
@@ -183,13 +174,7 @@ def init_db() -> None:
             conn.exec_driver_sql(
                 "ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0"
             )
-        verification_cols = {
-            column["name"] for column in inspect(conn).get_columns("email_verifications")
-        }
-        if "purpose" not in verification_cols:
-            conn.exec_driver_sql(
-                "ALTER TABLE email_verifications ADD COLUMN purpose VARCHAR(30) NOT NULL DEFAULT 'signup'"
-            )
+        conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_username ON users (username)")
         if DATABASE_URL.startswith("sqlite"):
             group_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(groups)").fetchall()}
             if "is_direct" not in group_cols:

@@ -1,28 +1,26 @@
 """FastAPI REST API for IIT-R Hostel Expense Splitter."""
 
 import csv
-import hashlib
-import hmac
 import io
 import os
 import secrets
 import string
 import sys
 from contextlib import asynccontextmanager
-from datetime import timedelta, timezone
 
 # Allow running from either project root (`uvicorn backend.main:app`) or `backend/` (`uvicorn main:app`)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-from fastapi import Depends, FastAPI, HTTPException, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
-from auth import JWT_SECRET, create_access_token, get_current_user, hash_password, verify_password
+from auth import create_access_token, get_current_user, hash_password, verify_password
 from database import (
-    EmailVerification,
     Expense,
     ExpenseSplit,
     Group,
@@ -33,7 +31,6 @@ from database import (
     init_db,
     utcnow,
 )
-from email_service import send_verification_email
 from debt_simplifier import (
     calculate_splits,
     compute_direct_debts,
@@ -41,22 +38,19 @@ from debt_simplifier import (
     simplify_debts,
 )
 from schemas import (
-    AuthResponse,
     ClaimGuestRequest,
     ExpenseCreateRequest,
-    EmailVerificationRequest,
-    ForgotPasswordRequest,
     FriendCreateRequest,
     GroupCreateRequest,
+    GroupMemberCreateRequest,
     GroupJoinRequest,
     GuestFriendRequest,
     GuestMemberRequest,
     LoginRequest,
     ProfileUpdateRequest,
-    ResendVerificationRequest,
-    ResetPasswordRequest,
     SettlementCreateRequest,
     SignupRequest,
+    AuthResponse,
     UserOut,
 )
 
@@ -86,65 +80,15 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-VERIFICATION_CODE_TTL_MINUTES = 10
-VERIFICATION_CODE_ATTEMPTS = 5
-VERIFICATION_RESEND_SECONDS = 60
-
-
 def _serialize_user(user: User) -> dict:
     return UserOut(
         id=user.id,
         name=user.name,
-        email=user.email,
+        username=user.username,
         upi_id=user.upi_id,
         bhawan_room=user.bhawan_room,
         is_guest=user.is_guest,
     ).model_dump()
-
-
-def _verification_code_hash(user_id: int, code: str, purpose: str) -> str:
-    message = f"{user_id}:{purpose}:{code}".encode("utf-8")
-    return hmac.new(JWT_SECRET.encode("utf-8"), message, hashlib.sha256).hexdigest()
-
-
-def _as_utc(value):
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
-
-
-def _issue_verification_code(
-    db: Session,
-    user: User,
-    force_resend: bool = False,
-    purpose: str = "signup",
-) -> None:
-    now = utcnow()
-    verification = (
-        db.query(EmailVerification)
-        .filter(EmailVerification.user_id == user.id)
-        .first()
-    )
-    if verification:
-        age_seconds = (now - _as_utc(verification.sent_at)).total_seconds()
-        if age_seconds < VERIFICATION_RESEND_SECONDS:
-            if not force_resend:
-                return
-            raise HTTPException(
-                status_code=429,
-                detail="Please wait before requesting another verification code.",
-            )
-
-    code = f"{secrets.randbelow(1_000_000):06d}"
-    send_verification_email(user.email, code, purpose)
-    if verification is None:
-        verification = EmailVerification(user_id=user.id)
-        db.add(verification)
-    verification.code_hash = _verification_code_hash(user.id, code, purpose)
-    verification.purpose = purpose
-    verification.expires_at = now + timedelta(minutes=VERIFICATION_CODE_TTL_MINUTES)
-    verification.sent_at = now
-    verification.attempts = 0
-    db.commit()
-
 
 def _generate_invite_code(db: Session) -> str:
     alphabet = string.ascii_uppercase + string.digits
@@ -299,118 +243,49 @@ def health_check():
     return {"status": "ok"}
 
 
-@app.post("/api/auth/signup", status_code=status.HTTP_202_ACCEPTED)
-def signup(payload: SignupRequest, db: Session = Depends(get_db)):
-    """Create an unverified account and send an email verification code."""
-    normalized_email = payload.email.strip().lower()
-    if db.query(User).filter(User.email == normalized_email).first():
-        raise HTTPException(status_code=400, detail="An account with this email already exists")
-
-    user = User(
-        name=payload.name.strip(),
-        email=normalized_email,
-        password_hash=hash_password(payload.password),
-        upi_id=payload.upi_id.strip(),
-        bhawan_room=payload.bhawan_room.strip(),
-        is_guest=False,
-        email_verified=False,
-    )
-    db.add(user)
-    db.flush()
-    _issue_verification_code(db, user)
-    return {"verification_required": True, "email": normalized_email}
-
-
-@app.post("/api/auth/login")
-def login(payload: LoginRequest, db: Session = Depends(get_db)):
-    """Authenticate an existing user, requiring email verification when needed."""
-    normalized_email = payload.email.strip().lower()
-    user = db.query(User).filter(User.email == normalized_email, User.is_guest.is_(False)).first()
-    if not user or not verify_password(payload.password, user.password_hash or ""):
-        raise HTTPException(status_code=401, detail="Invalid email or password")
-    if not user.email_verified:
-        _issue_verification_code(db, user)
-        return {
-            "verification_required": True,
-            "email": normalized_email,
-            "message": "Check your email for a verification code.",
-        }
-    return {
-        "token": create_access_token(user.id, user.token_version),
-        "user": _serialize_user(user),
-    }
-
-
-@app.post("/api/auth/verify-email", response_model=AuthResponse)
-def verify_email(payload: EmailVerificationRequest, db: Session = Depends(get_db)):
-    """Verify an email address with its one-time code and issue an auth token."""
-    normalized_email = payload.email.strip().lower()
-    user = (
-        db.query(User)
-        .filter(User.email == normalized_email, User.is_guest.is_(False))
-        .first()
-    )
-    if not user or user.email_verified:
-        raise HTTPException(status_code=400, detail="Invalid or expired verification code")
-
-    verification = (
-        db.query(EmailVerification)
-        .filter(EmailVerification.user_id == user.id)
-        .first()
-    )
-    if not verification:
-        raise HTTPException(status_code=400, detail="Invalid or expired verification code")
-    if verification.purpose != "signup":
-        raise HTTPException(status_code=400, detail="Invalid or expired verification code")
-    if verification.attempts >= VERIFICATION_CODE_ATTEMPTS:
-        raise HTTPException(
-            status_code=429,
-            detail="Too many incorrect attempts. Request a new verification code.",
-        )
-    if _as_utc(verification.expires_at) <= utcnow():
-        raise HTTPException(status_code=400, detail="Invalid or expired verification code")
-
-    expected_hash = _verification_code_hash(user.id, payload.code, "signup")
-    if not hmac.compare_digest(expected_hash, verification.code_hash):
-        verification.attempts += 1
-        db.commit()
-        raise HTTPException(status_code=400, detail="Invalid or expired verification code")
-
-    user.email_verified = True
-    db.delete(verification)
-    db.commit()
-    db.refresh(user)
-    return {
-        "token": create_access_token(user.id, user.token_version),
-        "user": _serialize_user(user),
-    }
-
-
-@app.post("/api/auth/resend-verification", status_code=status.HTTP_202_ACCEPTED)
-def resend_verification(
-    payload: ResendVerificationRequest,
+@app.post("/api/auth/signup", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
+def signup(
+    payload: SignupRequest,
     db: Session = Depends(get_db),
 ):
-    """Resend a code without revealing whether an email has an account."""
-    normalized_email = payload.email.strip().lower()
-    user = (
-        db.query(User)
-        .filter(
-            User.email == normalized_email,
-            User.is_guest.is_(False),
-            User.email_verified.is_(False),
-        )
-        .first()
+    username = payload.username.strip().lower()
+    if db.query(User).filter(User.username == username).first():
+        raise HTTPException(status_code=409, detail="That username is already taken")
+    user = User(
+        name=payload.name.strip(),
+        username=username,
+        password_hash=hash_password(payload.password),
+        is_guest=False,
+        email_verified=True,
     )
-    if user:
-        try:
-            _issue_verification_code(db, user, force_resend=True)
-        except HTTPException as exc:
-            if exc.status_code != 429:
-                raise
-    return {
-        "message": "If an unverified account exists, check your inbox or wait a minute before requesting another code."
-    }
+    db.add(user)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="That username is already taken")
+    db.refresh(user)
+    return {"token": create_access_token(user.id, user.token_version), "user": _serialize_user(user)}
+
+
+@app.post("/api/auth/login", response_model=AuthResponse)
+def login(payload: LoginRequest, db: Session = Depends(get_db)):
+    """Sign in with a username and password. Legacy accounts may use their old email."""
+    identifier = payload.username.strip().lower()
+    user = db.query(User).filter(User.username == identifier, User.is_guest.is_(False)).first()
+    if user is None and "@" in identifier:
+        user = (
+            db.query(User)
+            .filter(
+                User.email == identifier,
+                User.is_guest.is_(False),
+                User.email_verified.is_(True),
+            )
+            .first()
+        )
+    if user is None or not verify_password(payload.password, user.password_hash or ""):
+        raise HTTPException(status_code=401, detail="Incorrect username or password")
+    return {"token": create_access_token(user.id, user.token_version), "user": _serialize_user(user)}
 
 
 @app.get("/api/auth/me", response_model=UserOut)
@@ -419,75 +294,32 @@ def get_me(current_user: User = Depends(get_current_user)):
     return _serialize_user(current_user)
 
 
-@app.post("/api/auth/forgot-password", status_code=status.HTTP_202_ACCEPTED)
-def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db)):
-    """Send a password reset code without revealing whether an account exists."""
-    normalized_email = payload.email.strip().lower()
-    user = (
+@app.get("/api/users/search")
+def search_users(
+    q: str = Query(..., min_length=2, max_length=50),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Search registered accounts by username or display name."""
+    term = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    if len(term) < 2:
+        return []
+    matches = (
         db.query(User)
         .filter(
-            User.email == normalized_email,
             User.is_guest.is_(False),
-            User.email_verified.is_(True),
+            User.username.isnot(None),
+            User.id != current_user.id,
+            or_(
+                User.username.ilike(f"%{term}%", escape="\\"),
+                User.name.ilike(f"%{term}%", escape="\\"),
+            ),
         )
-        .first()
+        .order_by(User.username.asc())
+        .limit(10)
+        .all()
     )
-    if user:
-        _issue_verification_code(db, user, purpose="password_reset")
-    return {
-        "message": "If a verified account exists, a password reset code will be sent."
-    }
-
-
-@app.post("/api/auth/reset-password", response_model=AuthResponse)
-def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)):
-    """Reset a verified account's password and revoke its previous sessions."""
-    normalized_email = payload.email.strip().lower()
-    user = (
-        db.query(User)
-        .filter(
-            User.email == normalized_email,
-            User.is_guest.is_(False),
-            User.email_verified.is_(True),
-        )
-        .first()
-    )
-    if not user:
-        raise HTTPException(status_code=400, detail="Invalid or expired reset code")
-
-    verification = (
-        db.query(EmailVerification)
-        .filter(
-            EmailVerification.user_id == user.id,
-            EmailVerification.purpose == "password_reset",
-        )
-        .first()
-    )
-    if not verification:
-        raise HTTPException(status_code=400, detail="Invalid or expired reset code")
-    if verification.attempts >= VERIFICATION_CODE_ATTEMPTS:
-        raise HTTPException(
-            status_code=429,
-            detail="Too many incorrect attempts. Request a new reset code.",
-        )
-    if _as_utc(verification.expires_at) <= utcnow():
-        raise HTTPException(status_code=400, detail="Invalid or expired reset code")
-
-    expected_hash = _verification_code_hash(user.id, payload.code, "password_reset")
-    if not hmac.compare_digest(expected_hash, verification.code_hash):
-        verification.attempts += 1
-        db.commit()
-        raise HTTPException(status_code=400, detail="Invalid or expired reset code")
-
-    user.password_hash = hash_password(payload.new_password)
-    user.token_version += 1
-    db.delete(verification)
-    db.commit()
-    db.refresh(user)
-    return {
-        "token": create_access_token(user.id, user.token_version),
-        "user": _serialize_user(user),
-    }
+    return [{"id": user.id, "name": user.name, "username": user.username} for user in matches]
 
 
 @app.put("/api/auth/profile", response_model=UserOut)
@@ -496,11 +328,20 @@ def update_profile(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Update the authenticated user's name, UPI ID, and Bhawan/Room."""
+    """Update the authenticated user's name, username, UPI ID, and Bhawan/Room."""
+    username = payload.username.strip().lower()
+    existing = db.query(User).filter(User.username == username, User.id != current_user.id).first()
+    if existing:
+        raise HTTPException(status_code=409, detail="That username is already taken")
     current_user.name = payload.name.strip()
+    current_user.username = username
     current_user.upi_id = payload.upi_id.strip()
     current_user.bhawan_room = payload.bhawan_room.strip()
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="That username is already taken")
     db.refresh(current_user)
     return _serialize_user(current_user)
 
@@ -601,19 +442,21 @@ def create_or_get_friend(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Create (or return existing) 1-on-1 ledger with a REGISTERED user, looked up by email.
+    """Create (or return existing) 1-on-1 ledger with a registered user by username.
 
-    Unregistered emails are rejected. To track someone who has not signed up, use POST /api/friends/guest.
+    Unregistered usernames are rejected. To track someone who has not signed up, use POST /api/friends/guest.
     """
-    email = payload.email.strip().lower()
-    if email == (current_user.email or "").lower():
+    username = payload.username.strip().lower()
+    target_user = db.query(User).filter(
+        User.username == username,
+        User.is_guest.is_(False),
+    ).first()
+    if target_user and target_user.id == current_user.id:
         raise HTTPException(status_code=400, detail="You cannot add yourself as a friend")
-
-    target_user = db.query(User).filter(User.email == email, User.is_guest.is_(False)).first()
     if not target_user:
         raise HTTPException(
             status_code=404,
-            detail="No registered user with that email. Use the Guest option to add them by name instead.",
+            detail="No registered account found with that username",
         )
 
     # Reuse existing 1-on-1 ledger between these two users if one already exists
@@ -637,6 +480,35 @@ def create_or_get_friend(
     return _create_direct_ledger(db, current_user, target_user)
 
 
+@app.post("/api/groups/{group_id}/members", status_code=status.HTTP_201_CREATED)
+def add_registered_group_member(
+    group_id: int,
+    payload: GroupMemberCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Add an existing registered user to a group by username."""
+    _require_group_member(db, group_id, current_user.id)
+    username = payload.username.strip().lower()
+    target = db.query(User).filter(
+        User.username == username,
+        User.is_guest.is_(False),
+    ).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="No registered account found with that username")
+    if target.id == current_user.id:
+        raise HTTPException(status_code=400, detail="You are already in this group")
+    existing = db.query(GroupMember).filter(
+        GroupMember.group_id == group_id,
+        GroupMember.user_id == target.id,
+    ).first()
+    if existing:
+        raise HTTPException(status_code=409, detail="That user is already in this group")
+    db.add(GroupMember(group_id=group_id, user_id=target.id, role="member"))
+    db.commit()
+    return {"id": target.id, "name": target.name, "username": target.username}
+
+
 @app.post("/api/friends/guest", status_code=status.HTTP_201_CREATED)
 def create_guest_friend(
     payload: GuestFriendRequest,
@@ -647,7 +519,6 @@ def create_guest_friend(
     guest = User(
         name=payload.name.strip(),
         email=None,
-        password_hash=None,
         upi_id=payload.upi_id.strip(),
         bhawan_room=payload.bhawan_room.strip(),
         is_guest=True,
@@ -890,7 +761,6 @@ def add_guest_member(
     guest = User(
         name=payload.name.strip(),
         email=None,
-        password_hash=None,
         upi_id=payload.upi_id.strip(),
         bhawan_room=payload.bhawan_room.strip(),
         is_guest=True,
