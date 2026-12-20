@@ -47,7 +47,6 @@ export default function GroupPage({ groupId, onBack }) {
   const [showGuestModal, setShowGuestModal] = useState(false);
   const [memberMode, setMemberMode] = useState("registered");
   const [guestName, setGuestName] = useState("");
-  const [guestRoom, setGuestRoom] = useState("");
   const [guestUpi, setGuestUpi] = useState("");
 
   const [copiedCode, setCopiedCode] = useState(false);
@@ -118,12 +117,10 @@ export default function GroupPage({ groupId, onBack }) {
       method: "POST",
       body: JSON.stringify({
         name: guestName,
-        bhawan_room: guestRoom,
         upi_id: guestUpi,
       }),
     });
     setGuestName("");
-    setGuestRoom("");
     setGuestUpi("");
     setShowGuestModal(false);
     loadGroup();
@@ -699,13 +696,6 @@ export default function GroupPage({ groupId, onBack }) {
                 onChange={(e) => setGuestName(e.target.value)}
                 className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
                 required
-              />
-              <input
-                type="text"
-                placeholder="Bhawan & Room (optional)"
-                value={guestRoom}
-                onChange={(e) => setGuestRoom(e.target.value)}
-                className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
               />
               <input
                 type="text"

@@ -24,7 +24,6 @@ export default function DashboardPage({ onOpenGroup }) {
   const [friendMode, setFriendMode] = useState("registered"); // "registered" | "guest"
   const [friendName, setFriendName] = useState("");
   const [friendUpi, setFriendUpi] = useState("");
-  const [friendRoom, setFriendRoom] = useState("");
 
   const [showJoin, setShowJoin] = useState(false);
   const [inviteCode, setInviteCode] = useState("");
@@ -71,7 +70,6 @@ export default function DashboardPage({ onOpenGroup }) {
   function resetFriendForm() {
     setFriendName("");
     setFriendUpi("");
-    setFriendRoom("");
     setFriendMode("registered");
   }
 
@@ -98,7 +96,6 @@ export default function DashboardPage({ onOpenGroup }) {
         body: JSON.stringify({
           name: friendName.trim(),
           upi_id: friendUpi.trim(),
-          bhawan_room: friendRoom.trim(),
         }),
       });
       setShowAddFriend(false);
@@ -494,22 +491,13 @@ export default function DashboardPage({ onOpenGroup }) {
                       required
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <input
-                      type="text"
-                      placeholder="UPI ID (optional)"
-                      value={friendUpi}
-                      onChange={(e) => setFriendUpi(e.target.value)}
-                      className="w-full rounded-lg border border-stone-300 px-2.5 py-2 font-mono text-xs"
-                    />
-                    <input
-                      type="text"
-                      placeholder="Bhawan (optional)"
-                      value={friendRoom}
-                      onChange={(e) => setFriendRoom(e.target.value)}
-                      className="w-full rounded-lg border border-stone-300 px-2.5 py-2 text-xs"
-                    />
-                  </div>
+                  <input
+                    type="text"
+                    placeholder="UPI ID (optional)"
+                    value={friendUpi}
+                    onChange={(e) => setFriendUpi(e.target.value)}
+                    className="w-full rounded-lg border border-stone-300 px-2.5 py-2 font-mono text-xs"
+                  />
                 <div className="flex justify-end gap-2 pt-2">
                   <button
                     type="button"
@@ -676,7 +664,6 @@ export default function DashboardPage({ onOpenGroup }) {
                       {preview.guests.map((g) => (
                         <option key={g.id} value={g.id}>
                           Claim &ldquo;{g.name}&rdquo;
-                          {g.bhawan_room ? ` (${g.bhawan_room})` : ""}
                         </option>
                       ))}
                     </select>

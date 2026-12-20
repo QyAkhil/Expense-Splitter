@@ -21,11 +21,6 @@ export default function Navbar({ onNavigate, activeRoute }) {
 
         {user && (
           <div className="flex items-center gap-1.5 sm:gap-2">
-            {user.bhawan_room && (
-              <span className="hidden rounded-md border border-stone-200 bg-stone-50 px-2 py-0.5 font-mono text-[11px] text-stone-600 sm:inline-block">
-                {user.bhawan_room}
-              </span>
-            )}
             <button
               onClick={() => onNavigate("profile")}
               className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition ${
